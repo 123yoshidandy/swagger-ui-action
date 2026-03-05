@@ -52,12 +52,15 @@ export async function downloadSwaggerUI(
 }
 
 export async function createIndexHtml(
-  {outputPath}: Config,
+  config: Config,
   swaggerConfig: string
 ): Promise<void> {
-  const outputFile = join(outputPath, 'index.html');
-  await io.cp(`${__dirname}/../resources/index.html`, outputFile);
-  await exec('sed', ['-i', `s|<swaggerConfig>|${swaggerConfig}|`, outputFile]);
+  const template = await fs.promises.readFile(
+    `${__dirname}/../resources/index.html`,
+    {encoding: 'utf8'}
+  );
+  const html = buildIndexHtml(template, swaggerConfig, config.requestTimeout);
+  await fs.promises.writeFile(join(config.outputPath, 'index.html'), html);
 }
 
 export async function createSwaggerConfig(config: Config): Promise<string> {
@@ -111,6 +114,9 @@ export function validateConfig(): Config {
   const specUrl = core.getInput('spec-url');
   const swaggerConfigFile = core.getInput('swagger-config-file');
   const swaggerConfigUrl = core.getInput('swagger-config-url');
+  const requestTimeout = parseRequestTimeout(
+    core.getInput('request-timeout')
+  );
   const configMode = validateSwaggerUIConfig(
     specFile,
     specUrl,
@@ -125,7 +131,8 @@ export function validateConfig(): Config {
     swaggerConfigFile,
     swaggerConfigUrl,
     swaggerUIVersion,
-    outputPath
+    outputPath,
+    requestTimeout
   };
 }
 
@@ -186,6 +193,36 @@ export function invalidSwaggerUiConfig(
   throw new Error(message);
 }
 
+export function parseRequestTimeout(input: string): number | undefined {
+  if (input === '') {
+    return undefined;
+  }
+  const parsed = Number(input);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    const message = `request-timeout must be a positive integer (milliseconds), got "${input}"`;
+    core.setFailed(message);
+    throw new Error(message);
+  }
+  return parsed;
+}
+
+export function buildIndexHtml(
+  template: string,
+  swaggerConfig: string,
+  requestTimeout?: number
+): string {
+  let html = template.replace('<swaggerConfig>', swaggerConfig);
+  if (requestTimeout !== undefined) {
+    html = html.replace(
+      '<requestInterceptorConfig>',
+      `,\n        requestInterceptor: function(req) { req.signal = AbortSignal.timeout(${requestTimeout}); return req; }`
+    );
+  } else {
+    html = html.replace('<requestInterceptorConfig>', '');
+  }
+  return html;
+}
+
 export async function getSwaggerUIRelease({
   swaggerUIVersion
 }: Config): Promise<{tag_name: string; tarball_url: string}> {
@@ -243,4 +280,5 @@ export interface Config {
   swaggerConfigUrl: string;
   swaggerUIVersion: string;
   outputPath: string;
+  requestTimeout?: number;
 }
